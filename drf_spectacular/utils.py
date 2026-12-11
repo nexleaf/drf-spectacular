@@ -1,7 +1,7 @@
 import copy
 import inspect
 import sys
-from typing import Any, Callable, Dict, Optional, Sequence, Tuple, Type, TypeVar, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Type, TypeVar, Union
 
 from django.utils.functional import Promise
 
@@ -349,7 +349,7 @@ def extend_schema(
         parameters: Optional[Sequence[Union[OpenApiParameter, _SerializerType]]] = None,
         request: Any = empty,
         responses: Any = empty,
-        auth: Optional[Sequence[str]] = None,
+        auth: Optional[Sequence[Optional[Union[str, Dict[str, List[str]]]]]] = None,
         description: Optional[_StrOrPromise] = None,
         summary: Optional[_StrOrPromise] = None,
         deprecated: Optional[bool] = None,
@@ -418,6 +418,12 @@ def extend_schema(
     """
     if methods is not None:
         methods = [method.upper() for method in methods]
+
+    if auth is not None:
+        auth = [
+            spec if isinstance(spec, dict) else ({} if spec is None else {spec: []})
+            for spec in auth
+        ]
 
     def decorator(f):
         BaseSchema = (
@@ -603,6 +609,8 @@ def extend_schema_serializer(
         examples: Optional[Sequence[OpenApiExample]] = None,
         extensions: Optional[Dict[str, Any]] = None,
         component_name: Optional[str] = None,
+        request_component_name: Optional[Union[str, Callable[[str], str]]] = None,
+        patch_component_name: Optional[Union[str, Callable[[str], str]]] = None,
         description: Optional[_StrOrPromise] = None,
 ) -> Callable[[F], F]:
     """
@@ -617,9 +625,15 @@ def extend_schema_serializer(
     :param examples: define example data to serializer.
     :param extensions: specification extensions, e.g. ``x-is-dynamic``, etc.
     :param component_name: override default class name extraction.
+    :param request_component_name: A component name prefix or a callable, provided the component
+        name, which returns the name to be used when ``COMPONENT_SPLIT_REQUEST`` is enabled.
+    :param patch_component_name: A component name suffix or a callable, provided the component name,
+        which returns the name to be used when ``COMPONENT_SPLIT_PATCH`` is enabled.
     :param description: override the class docstring for component description
     """
     def decorator(klass):
+        nonlocal patch_component_name, request_component_name
+
         if many is not None:
             set_override(klass, 'many', many)
         if exclude_fields:
@@ -632,6 +646,22 @@ def extend_schema_serializer(
             set_override(klass, 'extensions', extensions)
         if component_name:
             set_override(klass, 'component_name', component_name)
+        if patch_component_name:
+            if isinstance(patch_component_name, str):
+                prefix = patch_component_name
+
+                def patch_component_name(name):
+                    return f'{prefix}{name}'
+
+            set_override(klass, 'patch_component_name', patch_component_name)
+        if request_component_name:
+            if isinstance(request_component_name, str):
+                suffix = request_component_name
+
+                def request_component_name(name):
+                    return f'{name}{suffix}'
+
+            set_override(klass, 'request_component_name', request_component_name)
         if description is not None:
             set_override(klass, 'description', description)
         return klass
